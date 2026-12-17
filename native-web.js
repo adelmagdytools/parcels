@@ -5,12 +5,13 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.13-web.3';
+  var VERSION = '1.2.14-web.1';
 
   /* ====================== بوابة الكود ======================
      الكود نفسه مش موجود في أي ملف — هنا SHA-256 بتاعه بس (hex).
      المقارنة بتشيل المسافات اللي على الطرفين، وحالة الحروف بتتظبط
      بـGATE_CASE_SENSITIVE (حاليًا مش فارقة).
+     مدة تذكر الدخول: GATE_REMEMBER تحت (day / always / never).
      لتغيير الكود: احسب sha256 للنص بعد trim + توحيد الحالة وحط الـhex هنا،
      أو استخدم web/set-code.py اللي بيعمل الحساب ده ويكتبه في المكان ده.
      ملاحظة: دي حماية من الفضولي مش من هاكر — اللي بيمنع التسريب الحقيقي
@@ -18,7 +19,9 @@
   var GATE_HASH = '2d51371ba88bd065e95511d80f2b53534cdd32f09a4464fb6461693d27fb39c0';
   /* true = الكود يفرّق بين الحروف الكبيرة والصغيرة · false = مش فارقة */
   var GATE_CASE_SENSITIVE = false;
-  var GATE_KEY = 'parcels.gate.v1';
+  /* مدة تذكر الدخول: 'day' = طول اليوم ويسأل تاني يوم | 'always' = يفضل فاتح على طول | 'never' = يسأل كل فتحة */
+  var GATE_REMEMBER = 'day';
+  var GATE_KEY = 'parcels.gate.v2';
 
   var DB_NAME = 'parcels-web';
   var DB_VER = 1;
@@ -118,13 +121,42 @@
     return Promise.resolve(sha256Hex(str));
   }
 
-  /* الدخول بيفضل محفوظ على الجهاز لحد ما يتغير GATE_HASH أو
-     حد يمسح بيانات الموقع من المتصفح */
+  /* يوم الجهاز (توقيت محلي) بصيغة YYYY-MM-DD */
+  function gateDay() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  /* بنقرا من localStorage، ولو مش متاح (وضع خاص) من sessionStorage */
+  function gateRead() {
+    var stores = [];
+    try { if (window.localStorage) stores.push(window.localStorage); } catch (e) {}
+    try { if (window.sessionStorage) stores.push(window.sessionStorage); } catch (e) {}
+    for (var i = 0; i < stores.length; i++) {
+      var raw = null;
+      try { raw = stores[i].getItem(GATE_KEY); } catch (e) { continue; }
+      if (!raw) continue;
+      var rec = null;
+      try { rec = JSON.parse(raw); } catch (e) { continue; }
+      if (rec && typeof rec.hash === 'string') return rec;
+    }
+    return null;
+  }
+
+  function gateWrite() {
+    var raw = JSON.stringify({ hash: GATE_HASH, day: gateDay() });
+    try { window.localStorage.setItem(GATE_KEY, raw); } catch (e) {}
+    try { window.sessionStorage.setItem(GATE_KEY, raw); } catch (e) {}
+  }
+
+  /* الدخول بيتحفظ مع تاريخ اليوم، والسلوك بيتحكم فيه GATE_REMEMBER */
   function gateOk() {
     if (!GATE_HASH) return true;
-    var have = null;
-    try { have = localStorage.getItem(GATE_KEY); } catch (e) { have = null; }
-    return have === GATE_HASH;
+    if (GATE_REMEMBER === 'never') return false;
+    var rec = gateRead();
+    if (!rec || rec.hash !== GATE_HASH) return false;
+    if (GATE_REMEMBER === 'always') return true;
+    return rec.day === gateDay();
   }
 
   function toast(msg) {
@@ -718,7 +750,7 @@
       gateDigest(v).then(function (hex) {
         go.disabled = false;
         if (hex !== GATE_HASH) { fail('الكود غلط — جرّب تاني'); return; }
-        try { localStorage.setItem(GATE_KEY, GATE_HASH); } catch (e) {}
+        if (GATE_REMEMBER !== 'never') gateWrite();
         if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
         done();
       }, function () {
