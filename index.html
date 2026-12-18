@@ -1878,6 +1878,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }).filter(function (p) { return isFinite(p[0]) && isFinite(p[1]); });
   }
 
+  /* نفس حدود مسار الإكسل: خط العرض -90..90 وخط الطول -180..180 */
+  function ringRangeProblem(rings) {
+    for (var i = 0; i < rings.length; i++) {
+      for (var k = 0; k < rings[i].length; k++) {
+        var p = rings[i][k];
+        if (!(Math.abs(p[0]) <= 90) || !(Math.abs(p[1]) <= 180)) {
+          return 'الإحداثيات «' + p[0] + ' , ' + p[1] + '» خارج حدود الكرة';
+        }
+      }
+    }
+    return '';
+  }
+
   function parsePlacemark(pl, index) {
     var nameNode = childByLocalName(pl, 'name');
     var descNode = childByLocalName(pl, 'description');
@@ -1906,6 +1919,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         drawn += ringAreaM2(ring) - holeArea;
       }
     }
+
+    /* كل نقطة في أي حلقة (بما فيها الفتحات) لازم تكون جوه حدود الكرة —
+       نفس قاعدة مسار الإكسل: القطعة اللي إحداثياتها بره النطاق بتترفض */
+    var allRings = rings.slice();
+    for (var pr = 0; pr < polys.length; pr++) {
+      var holeRings = polys[pr].getElementsByTagName('innerBoundaryIs');
+      for (var hr = 0; hr < holeRings.length; hr++) {
+        var holeCoords = holeRings[hr].getElementsByTagName('coordinates')[0];
+        if (holeCoords) allRings.push(readCoords(holeCoords));
+      }
+    }
+    var rangeProblem = ringRangeProblem(allRings);
+    if (rangeProblem) return { rejected: rangeProblem };
 
     var desc = parseDescription(rawDesc);
     var primary = desc.records.length ? desc.records[0] : null;
@@ -1936,11 +1962,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     var err = doc.getElementsByTagName('parsererror');
     if (err && err.length) throw new Error('الملف مش XML صالح');
     var pls = doc.getElementsByTagName('Placemark');
-    var features = [];
+    var features = [], rejects = [];
     for (var i = 0; i < pls.length; i++) {
-      features.push(parsePlacemark(pls[i], i));
+      var f = parsePlacemark(pls[i], i);
+      if (f && f.rejected) { rejects.push('صف ' + (i + 1) + ' في الـKML: ' + f.rejected); continue; }
+      features.push(f);
     }
-    return { features: features };
+    return { features: features, rejects: rejects };
   }
 
   var API = {
@@ -2011,9 +2039,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /* ---------------- data ---------------- */
-  function loadData(kmlText, sourceName) {
-    APP.kmlText = kmlText;
-    var parsed = P.parseKML(kmlText);
+  function loadData(kmlText, sourceName, opts) {
+    APP.kmlText = kmlText || '';
+    var parsed = APP.kmlText ? P.parseKML(APP.kmlText) : { features: [], rejects: [] };
     APP.features = parsed.features;
     assignKeys();
     APP.sourceName = sourceName || '';
@@ -2026,6 +2054,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     renderStats();
     renderList();
     fitAll(false);
+    if (opts && opts.report && parsed.rejects && parsed.rejects.length) {
+      showImportResult(0, parsed.features.length, 0, parsed.rejects.slice(), [], 'الـKML');
+    }
+    return parsed;
   }
 
   function statsOf(list) {
@@ -2909,22 +2941,26 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       reader.onload = function () {
         try {
           var r = parseKMZ(reader.result);
-          loadData(r.text, file.name);
+          var pr = loadData(r.text, file.name, { report: true });
           if (Native) { Native.saveKml(file.name, r.text); showRestore(); }
-          toast('اتحمّل ' + APP.features.length + ' قطعة من ' + file.name);
+          toast('اتحمّل ' + APP.features.length + ' قطعة من ' + file.name
+            + (pr && pr.rejects && pr.rejects.length ? '، و' + pr.rejects.length + ' صف اترفض' : ''));
         } catch (e) { toast('مشكلة في الـKMZ: ' + e.message); }
       };
       reader.readAsArrayBuffer(file);
     } else if (/\.kml$/.test(name)) {
       reader.onload = function () {
         try {
-          loadData(String(reader.result), file.name);
+          var pr = loadData(String(reader.result), file.name, { report: true });
           if (Native) { Native.saveKml(file.name, String(reader.result)); showRestore(); }
-          toast('اتحمّل ' + APP.features.length + ' قطعة من ' + file.name);
+          toast('اتحمّل ' + APP.features.length + ' قطعة من ' + file.name
+            + (pr && pr.rejects && pr.rejects.length ? '، و' + pr.rejects.length + ' صف اترفض' : ''));
         } catch (e) { toast('مشكلة في الـKML: ' + e.message); }
       };
       reader.readAsText(file, 'utf-8');
     } else if (/\.(xlsx|xls|csv)$/.test(name)) {
+      /* الشيت بيحدّث قطع موجودة، فمينفعش يبدأ على قاعدة فاضية */
+      if (!APP.features.length) { toast('استورد ملف القطع الأول، وبعدها الشيت'); return; }
       reader.onload = function () {
         try { importExcel(reader.result, file.name); } catch (e) { toast('مشكلة في الإكسل: ' + e.message); }
       };
@@ -3463,7 +3499,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
     return 'bad';
   }
-  function showImportResult(updated, added, skipped, rejects, warnings) {
+  function showImportResult(updated, added, skipped, rejects, warnings, srcLabel) {
+    srcLabel = srcLabel || 'الإكسل';
     warnings = warnings || [];
     var allLines = rejects.concat(warnings);
     var old = document.getElementById('impResult');
@@ -3478,8 +3515,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       + (warnings.length ? (rejects.length ? '، ' : ' ') + warnings.length + ' تنبيه' : '');
     var sub = document.createElement('div');
     sub.className = 'imp-sub';
-    sub.textContent = updated + ' اتحدّثت، ' + added + ' جديدة' + (skipped ? '، ' + skipped + ' اتخطت' : '')
-      + '. أرقام الصفوف هي أرقام الصفوف في ملف الإكسل.'
+    sub.textContent = (srcLabel === 'الإكسل'
+        ? updated + ' اتحدّثت، ' + added + ' جديدة' + (skipped ? '، ' + skipped + ' اتخطت' : '')
+        : added + ' قطعة اتقرأت')
+      + '. أرقام الصفوف هي أرقام الصفوف في ملف ' + srcLabel + '.'
       + (rejects.length ? ' الصفوف المرفوضة ماتحفظتش.' : '');
     var ul = document.createElement('ul');
     ul.className = 'imp-list';

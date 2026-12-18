@@ -1,7 +1,7 @@
 /* الكيانات — service worker: التطبيق يشتغل أوفلاين بعد أول فتحة.
    نسخة الكاش بتتغير مع كل بناء، فالتحديث بيوصل من غير ما تمسح التطبيق. */
 
-var VERSION = '1.2.15-web.1';
+var VERSION = '1.2.16-web.1';
 var CACHE = 'parcels-' + VERSION;
 var TILES = 'parcels-tiles-v1';
 
